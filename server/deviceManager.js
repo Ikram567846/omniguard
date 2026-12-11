@@ -1,5 +1,8 @@
 // OmniGuard Unified Device, Session & Authentication Engine
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 class DeviceManager {
   constructor() {
@@ -7,6 +10,33 @@ class DeviceManager {
     this.sessions = new Map(); // sessionId -> Session
     this.unattendedPasswords = new Map(); // deviceId -> permanentPassword
     this.pairingPins = new Map(); // 6-digit pairing PIN -> deviceId
+    this.unattendedStorePath = path.join(os.homedir(), '.omniguard', 'unattended-passwords.json');
+    this.loadUnattendedPasswords();
+  }
+
+  hashPassword(password) {
+    return crypto.createHash('sha256').update(password.toString()).digest('hex');
+  }
+
+  loadUnattendedPasswords() {
+    try {
+      if (!fs.existsSync(this.unattendedStorePath)) return;
+      const records = JSON.parse(fs.readFileSync(this.unattendedStorePath, 'utf8'));
+      for (const [deviceId, hash] of Object.entries(records || {})) {
+        this.unattendedPasswords.set(this.normalizeId(deviceId), hash);
+      }
+    } catch (_) {}
+  }
+
+  saveUnattendedPasswords() {
+    try {
+      fs.mkdirSync(path.dirname(this.unattendedStorePath), { recursive: true });
+      const records = {};
+      for (const [deviceId, hash] of this.unattendedPasswords.entries()) {
+        records[deviceId] = hash;
+      }
+      fs.writeFileSync(this.unattendedStorePath, JSON.stringify(records), { mode: 0o600 });
+    } catch (_) {}
   }
 
   // Generate 9-digit UltraViewer style ID
@@ -53,6 +83,13 @@ class DeviceManager {
     return Math.floor(100000 + Math.random() * 900000).toString();
   }
 
+  refreshPassword(deviceId) {
+    const device = this.findDevice(deviceId);
+    if (!device) return null;
+    device.password = this.generateDynamicPassword();
+    return device.password;
+  }
+
   // Generate 6-digit easy pairing PIN
   generatePairingPin() {
     let pin;
@@ -80,7 +117,7 @@ class DeviceManager {
     const pairingPin = metadata.pairingPin || this.generatePairingPin();
 
     if (metadata.permanentPassword) {
-      this.unattendedPasswords.set(this.normalizeId(deviceId), metadata.permanentPassword.toString().trim());
+      this.unattendedPasswords.set(this.normalizeId(deviceId), this.hashPassword(metadata.permanentPassword.toString().trim()));
     }
     const permanentPassword = this.unattendedPasswords.get(this.normalizeId(deviceId)) || null;
 
@@ -106,11 +143,12 @@ class DeviceManager {
   setUnattendedPassword(deviceId, permanentPassword) {
     if (!deviceId || !permanentPassword) return false;
     const cleanId = this.normalizeId(deviceId);
-    this.unattendedPasswords.set(cleanId, permanentPassword.trim());
+    this.unattendedPasswords.set(cleanId, this.hashPassword(permanentPassword.trim()));
+    this.saveUnattendedPasswords();
 
     const device = this.findDevice(deviceId);
     if (device) {
-      device.permanentPassword = permanentPassword.trim();
+      device.permanentPassword = this.hashPassword(permanentPassword.trim());
     }
     return true;
   }
@@ -124,7 +162,7 @@ class DeviceManager {
 
     const cleanPass = (providedPassword || '').toString().trim();
     const isDynamicMatch = target.password === cleanPass;
-    const isPermanentMatch = target.permanentPassword && (target.permanentPassword === cleanPass);
+    const isPermanentMatch = target.permanentPassword && (target.permanentPassword === this.hashPassword(cleanPass));
 
     if (isDynamicMatch || isPermanentMatch) {
       return {

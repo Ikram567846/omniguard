@@ -35,6 +35,15 @@ if (httpsServer) {
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '../public')));
 
+app.get('/api/health', (req, res) => {
+  res.json({
+    ok: true,
+    service: 'omniguard',
+    version: '1.0.0',
+    timestamp: Date.now()
+  });
+});
+
 // Unified Commercial Client Portal Route
 app.get('/client', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/client.html'));
@@ -81,6 +90,15 @@ app.get('/api/license/status/:deviceId', (req, res) => {
   res.json(status);
 });
 
+app.get('/api/license/status', (req, res) => {
+  const deviceId = req.query.deviceId;
+  if (!deviceId) {
+    return res.status(400).json({ success: false, error: 'DeviceId required' });
+  }
+  const status = licenseManager.getDeviceLicense(deviceId);
+  res.json(status);
+});
+
 app.post('/api/license/generate', (req, res) => {
   const { tier = 'PROFESSIONAL', years = 1 } = req.body;
   const newKey = licenseManager.generateLicenseKey(tier, parseInt(years, 10));
@@ -121,7 +139,8 @@ function handleWsConnection(ws) {
               deviceId: device.id,
               pairingPin: device.pairingPin,
               password: device.password,
-              permanentPassword: device.permanentPassword,
+              permanentPasswordSet: !!device.permanentPassword,
+              permanentPassword: null,
               status: device.status
             }
           }));
@@ -132,6 +151,57 @@ function handleWsConnection(ws) {
           const device = deviceManager.findDevice(registeredDeviceId);
           if (device && msg.data && msg.data.password) {
             device.password = msg.data.password.trim();
+          }
+          break;
+        }
+
+        case 'REFRESH_PASSWORD': {
+          const password = deviceManager.refreshPassword(registeredDeviceId);
+          if (password) {
+            ws.send(JSON.stringify({
+              type: 'PASSWORD_REFRESHED',
+              data: { password }
+            }));
+          }
+          break;
+        }
+
+        case 'ACCEPT_CONNECT': {
+          const sessionId = msg.data && msg.data.sessionId;
+          if (sessionId) {
+            const session = deviceManager.sessions.get(sessionId);
+            if (session) {
+              session.status = 'ACCEPTED';
+            }
+          }
+          break;
+        }
+
+        case 'END_SESSION': {
+          const sessionId = msg.data && msg.data.sessionId;
+          const targetId = msg.data && msg.data.targetId;
+          if (targetId) {
+            const target = deviceManager.findDevice(targetId);
+            if (target && target.socket && target.socket.readyState === WebSocket.OPEN) {
+              target.socket.send(JSON.stringify({
+                type: 'SESSION_ENDED',
+                data: { fromId: registeredDeviceId }
+              }));
+            }
+          }
+          if (sessionId) {
+            const session = deviceManager.sessions.get(sessionId);
+            if (session) {
+              const partnerId = session.controllerId === registeredDeviceId ? session.hostId : session.controllerId;
+              const partner = deviceManager.findDevice(partnerId);
+              if (partner && partner.socket && partner.socket.readyState === WebSocket.OPEN) {
+                partner.socket.send(JSON.stringify({
+                  type: 'SESSION_ENDED',
+                  data: { fromId: registeredDeviceId }
+                }));
+              }
+              deviceManager.sessions.delete(sessionId);
+            }
           }
           break;
         }
@@ -168,6 +238,9 @@ function handleWsConnection(ws) {
             return;
           }
 
+          session.requiresApproval = auth.authType !== 'PERMANENT_UNATTENDED';
+          session.unattended = auth.authType === 'PERMANENT_UNATTENDED';
+
           // Notify Host that a controller wants to connect
           const host = auth.host;
           if (host.socket && host.socket.readyState === WebSocket.OPEN) {
@@ -176,7 +249,9 @@ function handleWsConnection(ws) {
               data: {
                 sessionId: session.id,
                 controllerId: registeredDeviceId,
-                mode: session.mode
+                mode: session.mode,
+                unattended: session.unattended,
+                requiresApproval: session.requiresApproval
               }
             }));
           }
@@ -263,6 +338,10 @@ function handleWsConnection(ws) {
         case 'SCREEN_FRAME':
         case 'INPUT':
         case 'RELAY_INPUT':
+        case 'CHAT':
+        case 'CLIPBOARD':
+        case 'FILE_CHUNK':
+        case 'FILE_COMPLETE':
         case 'START_STREAM':
         case 'STOP_STREAM':
         case 'STREAM_REQUEST':
@@ -279,6 +358,41 @@ function handleWsConnection(ws) {
                   fromId: registeredDeviceId
                 }
               }));
+            }
+          }
+          break;
+        }
+
+        case 'SESSION_ENDED':
+        case 'SESSION_REJECTED': {
+          const targetId = (msg.data && msg.data.targetId) || msg.targetId;
+          const sessionId = (msg.data && msg.data.sessionId) || msg.sessionId;
+          if (targetId) {
+            const target = deviceManager.findDevice(targetId);
+            if (target && target.socket && target.socket.readyState === WebSocket.OPEN) {
+              target.socket.send(JSON.stringify({
+                type: msg.type,
+                data: {
+                  ...(msg.data || {}),
+                  fromId: registeredDeviceId
+                }
+              }));
+            }
+          } else if (sessionId) {
+            const session = deviceManager.sessions.get(sessionId);
+            if (session) {
+              const partnerId = session.controllerId === registeredDeviceId ? session.hostId : session.controllerId;
+              const partner = deviceManager.findDevice(partnerId);
+              if (partner && partner.socket && partner.socket.readyState === WebSocket.OPEN) {
+                partner.socket.send(JSON.stringify({
+                  type: msg.type,
+                  data: {
+                    ...(msg.data || {}),
+                    fromId: registeredDeviceId
+                  }
+                }));
+              }
+              deviceManager.sessions.delete(sessionId);
             }
           }
           break;
