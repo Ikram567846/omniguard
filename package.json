@@ -5,7 +5,9 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "test": "node test-suite.js"
+    "dev": "node server/index.js",
+    "test": "node test-suite.js",
+    "check": "node --check server/index.js && node --check server/deviceManager.js && node --check server/licenseManager.js && node --check server/telemetryHub.js && node test-suite.js"
   },
   "dependencies": {
     "express": "^4.21.2",
