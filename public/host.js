@@ -94,6 +94,9 @@ function initHostSignaling() {
         activeControllerId = msg.data.controllerId;
         transparentBanner.style.display = 'block';
         hostStatusBadge.textContent = 'Live Session Active';
+        if (msg.data.unattended || msg.data.requiresApproval === false) {
+          transparentBanner.style.display = 'none';
+        }
         break;
 
       case 'OFFER':

@@ -97,8 +97,23 @@ const liveMapContainer = document.getElementById('liveMapContainer');
 
 // 1. Initialize WebSocket Signaling Connection
 function initSignaling() {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  socket = new WebSocket(`${protocol}//${window.location.host}`);
+  const isCloudHost = window.location.hostname.includes('railway.app') || 
+                      window.location.hostname.includes('github.io') ||
+                      window.location.protocol === 'file:' ||
+                      !window.location.host;
+
+  const wsUrl = isCloudHost 
+    ? 'wss://omniguard-production-46e7db32.up.railway.app' 
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+
+  try {
+    socket = new WebSocket(wsUrl);
+  } catch (e) {
+    connectionBadge.textContent = 'Connection Error';
+    connectionBadge.classList.remove('online');
+    setTimeout(initSignaling, 3000);
+    return;
+  }
 
   socket.onopen = () => {
     connectionBadge.textContent = 'Online';
@@ -131,6 +146,13 @@ function initSignaling() {
       case 'CONNECT_ERROR':
         clearTimeout(connectionTimeout);
         alert(`Connection Failed: ${msg.error}`);
+        btnConnect.disabled = false;
+        btnConnect.textContent = '⚡ Connect to Partner';
+        break;
+
+      case 'SESSION_REJECTED':
+        clearTimeout(connectionTimeout);
+        alert('কাস্টমার সংযোগের অনুরোধ প্রত্যাখ্যান করেছেন (Partner Declined Connection).');
         btnConnect.disabled = false;
         btnConnect.textContent = '⚡ Connect to Partner';
         break;

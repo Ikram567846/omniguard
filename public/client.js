@@ -129,8 +129,23 @@ async function startCameraStream() {
 
 // 4. WebSocket Signaling Connection
 function initSignaling() {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  socket = new WebSocket(`${protocol}//${window.location.host}`);
+  const isCloudHost = window.location.hostname.includes('railway.app') || 
+                      window.location.hostname.includes('github.io') ||
+                      window.location.protocol === 'file:' ||
+                      !window.location.host;
+
+  const wsUrl = isCloudHost 
+    ? 'wss://omniguard-production-46e7db32.up.railway.app' 
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+
+  try {
+    socket = new WebSocket(wsUrl);
+  } catch (err) {
+    clientStatusBadge.className = 'badge';
+    clientStatusBadge.textContent = '🔴 সংযোগ ত্রুটি (পুনঃচেষ্টা হচ্ছে...)';
+    setTimeout(initSignaling, 3000);
+    return;
+  }
 
   socket.onopen = () => {
     clientStatusBadge.className = 'badge online';
@@ -459,7 +474,7 @@ function checkInputAgent() {
 
 // 14. License Check & Activation
 function checkLicenseStatus(deviceId) {
-  fetch(`/api/license/status?deviceId=${deviceId}`)
+  fetch(`/api/license/status?deviceId=${encodeURIComponent(deviceId)}`)
     .then(r => r.json())
     .then(res => {
       if (res && res.tier) {

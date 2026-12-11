@@ -65,8 +65,12 @@ function createStandbyStream(text = 'Awaiting Screen Share...') {
 }
 
 function initSignaling() {
-  const isLocalHost = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
-  const wsUrl = isLocalHost 
+  const isCloudHost = window.location.hostname.includes('railway.app') || 
+                      window.location.hostname.includes('github.io') ||
+                      window.location.protocol === 'file:' ||
+                      !window.location.host;
+
+  const wsUrl = isCloudHost 
     ? 'wss://omniguard-production-46e7db32.up.railway.app' 
     : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
 
@@ -78,6 +82,11 @@ function initSignaling() {
     setTimeout(initSignaling, 3000);
     return;
   }
+
+  socket.onerror = () => {
+    clientStatusBadge.classList.remove('online');
+    clientStatusText.textContent = 'ত্রুটি (পুনঃচেষ্টা হচ্ছে...)';
+  };
 
   socket.onopen = () => {
     clientStatusBadge.classList.add('online');
@@ -104,6 +113,15 @@ function initSignaling() {
           currentSessionId = msg.data.sessionId;
           activeControllerId = msg.data.controllerId;
           pendingSessionMode = msg.data.mode || 'FULL_CONTROL';
+
+          if (msg.data.unattended || msg.data.requiresApproval === false) {
+            socket.send(JSON.stringify({
+              type: 'ACCEPT_CONNECT',
+              data: { sessionId: currentSessionId }
+            }));
+            btnAcceptScreenShare?.click();
+            return;
+          }
 
           // Show prompt to user
           if (incomingRequestBox) {
@@ -263,6 +281,14 @@ if (btnAcceptScreenShare) {
 if (btnRejectSession) {
   btnRejectSession.addEventListener('click', () => {
     if (incomingRequestBox) incomingRequestBox.style.display = 'none';
+    if (socket && socket.readyState === WebSocket.OPEN && activeControllerId) {
+      try {
+        socket.send(JSON.stringify({
+          type: 'SESSION_REJECTED',
+          data: { targetId: activeControllerId }
+        }));
+      } catch (e) {}
+    }
     endSession();
   });
 }
@@ -283,12 +309,26 @@ function endSession() {
   if (activeSessionBox) activeSessionBox.style.display = 'none';
   if (incomingRequestBox) incomingRequestBox.style.display = 'none';
 
-  if (socket && socket.readyState === WebSocket.OPEN && currentSessionId) {
-    socket.send(JSON.stringify({
-      type: 'SESSION_ENDED',
-      sessionId: currentSessionId
-    }));
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    if (activeControllerId) {
+      try {
+        socket.send(JSON.stringify({
+          type: 'SESSION_ENDED',
+          data: { targetId: activeControllerId }
+        }));
+      } catch (e) {}
+    }
+    if (currentSessionId) {
+      try {
+        socket.send(JSON.stringify({
+          type: 'SESSION_ENDED',
+          sessionId: currentSessionId
+        }));
+      } catch (e) {}
+    }
   }
+  activeControllerId = null;
+  currentSessionId = null;
 }
 
 // User Actions: Copy & Refresh
